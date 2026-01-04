@@ -2,7 +2,8 @@ import { useState, useRef, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { createPost, updatePost, getPost } from '../lib/api';
 import { useToast } from '../components/ui/Toast';
-import { X, Bold, Italic, Link as LinkIcon, Image as ImageIcon, Video, ArrowLeft, Upload, List, ListOrdered, Strikethrough, Code, Quote, Subscript, Superscript } from 'lucide-react';
+import { X, Bold, Italic, Link as LinkIcon, Image as ImageIcon, Video, ArrowLeft, Upload, List, ListOrdered, Strikethrough, Code, Quote, Subscript, Superscript, Loader2 } from 'lucide-react';
+import { uploadToCloudinary } from '../lib/cloudinary';
 
 export default function CreatePostPage() {
     const navigate = useNavigate();
@@ -17,6 +18,11 @@ export default function CreatePostPage() {
     const [coverImage, setCoverImage] = useState(null); // URL or Blob URL
     const [isPublishing, setIsPublishing] = useState(false);
     const [showUrlInput, setShowUrlInput] = useState(false);
+
+    // Upload Loading States
+    const [isUploadingCover, setIsUploadingCover] = useState(false);
+    const [isUploadingIcon, setIsUploadingIcon] = useState(false);
+    const [isUploadingContent, setIsUploadingContent] = useState(false);
 
     // Editor State
     const [activeTab, setActiveTab] = useState('write'); // 'write' | 'preview'
@@ -43,11 +49,19 @@ export default function CreatePostPage() {
         }
     }, [editId]);
 
-    const handleIconUpload = (e) => {
+    const handleIconUpload = async (e) => {
         const file = e.target.files?.[0];
         if (file) {
-            const url = URL.createObjectURL(file);
-            setIcon(url);
+            try {
+                setIsUploadingIcon(true);
+                const url = await uploadToCloudinary(file);
+                setIcon(url);
+                addToast('Icon uploaded!', 'success');
+            } catch (error) {
+                addToast('Icon upload failed: ' + error.message, 'error');
+            } finally {
+                setIsUploadingIcon(false);
+            }
         }
     };
 
@@ -71,25 +85,42 @@ export default function CreatePostPage() {
         }, 0);
     };
 
-    const handleHeaderUpload = (e) => {
+    const handleHeaderUpload = async (e) => {
         const file = e.target.files?.[0];
         if (file) {
-            const url = URL.createObjectURL(file);
-            setCoverImage(url);
+            try {
+                setIsUploadingCover(true);
+                const url = await uploadToCloudinary(file);
+                setCoverImage(url);
+                addToast('Cover image uploaded!', 'success');
+            } catch (error) {
+                addToast('Cover upload failed: ' + error.message, 'error');
+            } finally {
+                setIsUploadingCover(false);
+            }
         }
     };
 
-    const handleContentUpload = (e) => {
+    const handleContentUpload = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        const url = URL.createObjectURL(file);
-        const isVideo = file.type.startsWith('video/');
+        try {
+            setIsUploadingContent(true);
+            const url = await uploadToCloudinary(file);
+            const isVideo = file.type.startsWith('video/');
 
-        if (isVideo) {
-            insertMarkdown(`\n<video controls src="${url}" class="w-full rounded-lg my-4"></video>\n`, '');
-        } else {
-            insertMarkdown(`![Uploaded Image](${url})`, '');
+            if (isVideo) {
+                insertMarkdown(`\n<video controls src="${url}" class="w-full rounded-lg my-4"></video>\n`, '');
+            } else {
+                insertMarkdown(`![Uploaded Image](${url})`, '');
+            }
+            addToast('Media uploaded!', 'success');
+        } catch (error) {
+            addToast('Media upload failed: ' + error.message, 'error');
+        } finally {
+            setIsUploadingContent(false);
+            if (fileInputRef.current) fileInputRef.current.value = ''; // Reset input
         }
     };
 
@@ -222,8 +253,10 @@ export default function CreatePostPage() {
                                     type="button"
                                     onClick={() => headerInputRef.current?.click()}
                                     className="px-3 py-1.5 bg-[#2C2C2C] hover:bg-[#333] text-white text-xs rounded transition-colors flex items-center gap-1.5"
+                                    disabled={isUploadingCover}
                                 >
-                                    <Upload size={12} /> Upload
+                                    {isUploadingCover ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                                    {isUploadingCover ? 'Uploading' : 'Upload'}
                                 </button>
                                 <button
                                     type="button"
@@ -273,10 +306,14 @@ export default function CreatePostPage() {
                             className="bg-[#202020] w-20 h-20 rounded-xl flex items-center justify-center text-4xl hover:bg-[#2C2C2C] transition-colors border border-transparent hover:border-[#3F3F3F] overflow-hidden"
                             title="Click to upload icon"
                         >
-                            {icon && (icon.startsWith('http') || icon.startsWith('blob:')) ? (
-                                <img src={icon} alt="Icon" className="w-full h-full object-cover" />
+                            {isUploadingIcon ? (
+                                <Loader2 className="animate-spin text-white" />
                             ) : (
-                                icon || '📝'
+                                icon && (icon.startsWith('http') || icon.startsWith('blob:') || icon.includes('cloudinary')) ? (
+                                    <img src={icon} alt="Icon" className="w-full h-full object-cover" />
+                                ) : (
+                                    icon || '📝'
+                                )
                             )}
                         </button>
                         {/* Hidden reset button if icon is set */}
@@ -375,7 +412,9 @@ export default function CreatePostPage() {
                                 <div className="w-[1px] h-4 bg-[#2C2C2C] mx-1"></div>
 
                                 <button type="button" onClick={() => insertMarkdown('[', '](url)')} className="p-2 hover:bg-[#2C2C2C] rounded text-[#9B9B9B] hover:text-white" title="Link"><LinkIcon size={16} /></button>
-                                <button type="button" onClick={() => fileInputRef.current?.click()} className="p-2 hover:bg-[#2C2C2C] rounded text-[#9B9B9B] hover:text-white" title="Upload Media"><Upload size={16} /></button>
+                                <button type="button" onClick={() => fileInputRef.current?.click()} className="p-2 hover:bg-[#2C2C2C] rounded text-[#9B9B9B] hover:text-white" title="Upload Media" disabled={isUploadingContent}>
+                                    {isUploadingContent ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
+                                </button>
                                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*" onChange={handleContentUpload} />
 
                                 <button type="button" onClick={() => insertMarkdown('![alt](', ')')} className="p-2 hover:bg-[#2C2C2C] rounded text-[#9B9B9B] hover:text-white" title="Image URL"><ImageIcon size={16} /></button>
